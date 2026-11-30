@@ -23,7 +23,7 @@
 #devtools::install_github("JGCRI/gcamdata")
 #devtools::install_github("JGCRI/rgcam")
 
-#Load in libraries
+# Load in libraries
 library(arrow)    # reading parquet
 library(dplyr)    # data manipulation
 library(tidyr)    # reshaping data
@@ -37,34 +37,34 @@ library(readr)    # for writing out summaries (e.g. data dictionary)
 
 # 1. Load input data ----------------------------------------------------------
 
-#Load in Energy Parquet Files
+# Load in Energy Parquet Files
 energy_df_L0 <- arrow::read_parquet("output/gcam_usa_energy_l0.parquet")
 energy_df_L1 <- arrow::read_parquet("output/gcam_usa_energy_l1.parquet")
 energy_df_L2 <- arrow::read_parquet("output/gcam_usa_energy_l2.parquet")
 energy_df_L3 <- arrow::read_parquet("output/gcam_usa_energy_l3.parquet")
 energy_nodes <- arrow::read_parquet("output/gcam_usa_energy_nodes.parquet")
 energy_primary_rank <- arrow::read_parquet("output/gcam_usa_energy_primary_rank.parquet")
-#Load in Energy-Water Parquet Files
+# Load in Energy-Water Parquet Files
 energy_water_L1 <- arrow::read_parquet("output/gcam_usa_energy_water_l1.parquet")
 energy_water_L2 <- arrow::read_parquet("output/gcam_usa_energy_water_l2.parquet")
 energy_water_L3 <- arrow::read_parquet("output/gcam_usa_energy_water_l3.parquet")
 energy_water_nodes <- arrow::read_parquet("output/gcam_usa_energy_water_nodes.parquet")
-#Load in Water Parquet Files
+# Load in Water Parquet Files
 water_df <- arrow::read_parquet("output/gcam_usa_water.parquet")
 
 # 2. Energy analysis ----------------------------------------------------------
 
-#View the Sources and Targets of each .parquet file
-#Level 0
+# View the Sources and Targets of each .parquet file
+# Level 0
 sources_L0 <- sort(unique(energy_df_L0$source))
 targets_L0 <- sort(unique(energy_df_L0$target))
-#Level 1
+# Level 1
 sources_L1 <- sort(unique(energy_df_L1$source))
 targets_L1 <- sort(unique(energy_df_L1$target))
-#Level 2
+# Level 2
 sources_L2 <- sort(unique(energy_df_L2$source))
 targets_L2 <- sort(unique(energy_df_L2$target))
-#Level 3
+# Level 3
 sources_L3 <- sort(unique(energy_df_L3$source))
 targets_L3 <- sort(unique(energy_df_L3$target))
 
@@ -87,10 +87,10 @@ targets_L3 <- sort(unique(energy_df_L3$target))
 
 # 3. Water analysis -----------------------------------------------------------
 
-# 3.1 Process water data ----
+# 3.1. Process water data ----
 
-# 3.1.1 State-Level Water Source Archetypes
-##Create state-archetypes based on water profiles for 2020, 2050, 2100
+# 3.1.1. State-Level Water Source Archetypes ----
+## Create state-archetypes based on water profiles for 2020, 2050, 2100
 water_arch <- water_df %>%
   filter(level == 1) %>%
   select(-c("ssp", "rcp","level","color","units","diagram")) %>%
@@ -100,14 +100,14 @@ water_arch <- water_df %>%
     value = sum(value, na.rm = TRUE),
     .groups = "drop"
   )
-#Pivot to wide: columns for Surface Water and Groundwater
+# Pivot to wide: columns for Surface Water and Groundwater
 water_arch_wide <- water_arch %>%
   pivot_wider(
     names_from  = source,
     values_from = value,
     values_fill = 0  # if one source is missing, treat as 0
   )
-#compute shares of SW vs GW
+# compute shares of SW vs GW
 water_shares <- water_arch_wide %>%
   mutate(
     total = `Surface Water` + Groundwater,
@@ -124,6 +124,89 @@ water_shares <- water_arch_wide %>%
       TRUE                                    ~ "Tie"                 # rare edge case
     )
   )
+
+
+# 3.1.2. Electricity Water Use ----
+## Create water inputs for electricity water use df
+water_for_elec <- water_df %>%
+  filter(level == 1) %>%
+  select(-c("ssp", "rcp","level","color","units","diagram")) %>%
+  filter(target == "Electricity Water Use") %>%
+  group_by(scenario, region, year, source)
+## Create Gini-Simpson Index
+gini_simpson_elec_water <- water_for_elec %>%
+  group_by(scenario, region, year) %>%
+  mutate(total = sum(value, na.rm = TRUE),
+         p = if_else(total > 0, value / total, NA_real_)) %>%
+  summarize(
+    R = n_distinct(source),
+    gini_simpson = if_else(
+      all(is.na(p)) | total[1] == 0,
+      NA_real_,
+      1 - sum(p^2, na.rm = TRUE)
+    ),
+    .groups = "drop"
+  )
+## Calculate Gini-Simpson Index change over the years
+baseline_year_elec <- 2020  # change if needed
+
+gs_delta_elec <- gini_simpson_elec_water %>%
+  group_by(scenario, region) %>%
+  mutate(
+    gs_base = gini_simpson[year == baseline_year_elec][1],     # baseline GS
+    gs_delta = gini_simpson - gs_base                     # ΔGS vs baseline
+  ) %>%
+  ungroup()
+
+# 3.1.3. Industrial Water Use ----
+## Create water inputs for electricity water use df
+water_for_ind <- water_df %>%
+  filter(level == 1) %>%
+  select(-c("ssp", "rcp","level","color","units","diagram")) %>%
+  filter(target == "Industrial Water Use") %>%
+  group_by(scenario, region, year, source)
+## Create Gini-Simpson Index
+gini_simpson_ind_water <- water_for_ind %>%
+  group_by(scenario, region, year) %>%
+  mutate(total = sum(value, na.rm = TRUE),
+         p = if_else(total > 0, value / total, NA_real_)) %>%
+  summarize(
+    R = n_distinct(source),
+    gini_simpson = if_else(
+      all(is.na(p)) | total[1] == 0,
+      NA_real_,
+      1 - sum(p^2, na.rm = TRUE)
+    ),
+    .groups = "drop"
+  )
+## Calculate Gini-Simpson Index change over the years
+baseline_year_ind <- 2020  # change if needed
+
+gs_delta_ind <- gini_simpson_elec_water %>%
+  group_by(scenario, region) %>%
+  mutate(
+    gs_base = gini_simpson[year == baseline_year_ind][1],     # baseline GS
+    gs_delta = gini_simpson - gs_base                     # ΔGS vs baseline
+  ) %>%
+  ungroup()
+
+# 3.1.x. Sectoral Comparisons ----
+
+gs_compare <- gini_simpson_elec_water %>%
+  rename(gs_elec = gini_simpson) %>% select(-R) %>%
+  left_join(gini_simpson_ind_water %>%
+              rename(gs_ind = gini_simpson) %>% select(-R),
+            by = join_by(scenario, region, year))%>%
+  mutate(gs_diff = gs_ind - gs_elec) %>%
+  filter(!is.na(gs_diff))   # <--- drop NA scenario rows
+
+# 3.2. Visualize water data ----
+
+# 3.2.1. Plots for State-Level Water Source Archetypes ----
+years_sel <- c(2020, 2050, 2100)
+# all water archetypes
+water_arch_types <- water_shares %>%
+  filter(year %in% years_sel)
 # regions where archetype is NOT constant across all scenarios & years
 regions_varying <- water_arch_types %>%
   group_by(region) %>%
@@ -134,15 +217,7 @@ regions_varying <- water_arch_types %>%
   filter(n_arch > 1) %>%
   pull(region)
 
-
-# 3.2 Visualize water data ----
-
-# 3.2.1. Plots for State-Level Water Source Archetypes
-years_sel <- c(2020, 2050, 2100)
-
-# all water archetypes
-water_arch_types <- water_shares %>%
-  filter(year %in% years_sel)
+# Plot the 3 years, full:
 ggplot(water_arch_types,
        aes(x = factor(year),
            y = region,
@@ -173,6 +248,7 @@ ggplot(water_arch_types,
 # creating a refined dataset for changing regions
 water_arch_types_varying <- water_arch_types %>%
   filter(region %in% regions_varying)
+# plot the 3 years, varying
 ggplot(water_arch_types_varying,
        aes(x = factor(year),
            y = region,
@@ -199,7 +275,7 @@ ggplot(water_arch_types_varying,
   theme(
     axis.text.y = element_text(size = 6)
   )
-#Custom Grouping of Changing Water Source Archetypes
+#  Custom Grouping of Changing Water Source Archetypes
 preferred_order <- c(
   "FL", "OK", "TX", "SD", "ND", "NE", "KS", "MT", "MN", "IA",
   "CA", "MS", "LA", "AR", "AZ"
@@ -240,12 +316,768 @@ ggplot(water_arch_types_varying_ordered,
   theme(
     axis.text.y = element_text(size = 6)
   )
+
+## TODO: Try to do this not just for the 3 selected years,
+# noticed that there are a lot more regions that change over time
+# but just not in one of the 3 selected years, think about how to visualize that
+regions_varying_full <- water_shares %>%
+  group_by(region) %>%
+  summarize(
+    n_arch = n_distinct(archetype[!is.na(archetype)]),
+    .groups = "drop"
+  ) %>%
+  filter(n_arch > 1) %>%
+  pull(region)
+
+# varying water archetypes
+# creating a refined dataset for changing regions
+water_arch_types_varying_full <- water_shares %>%
+  filter(region %in% regions_varying_full)
+# plot the 3 years, varying
+ggplot(water_arch_types_varying_full,
+       aes(x = factor(year),
+           y = region,
+           fill = archetype)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_manual(
+    values = c(
+      "100%SW"  = "#1f78b4",
+      "%SW>%GW" = "#a6cee3",
+      "%GW>%SW" = "#cab2d6",
+      "100%GW"  = "#6a3d9a",
+      "No water" = "grey90",
+      "Tie"     = "orange"
+    )
+  ) +
+  labs(
+    title = "Water source archetypes (only states that change) by state, scenario, and year",
+    x = "Year",
+    y = "State (region)",
+    fill = "Archetype"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6)
+  )
+
+
+
+# 3.2.2. Plots for Electricity Water use ----
+
+# 3.2.2.1. Elec - State Maps of Gini-Simpson Index for 2020 ----
+
+# Filter to 2020 Gini-Simpson(GS)
+gs_2020_elec <- gini_simpson_elec_water %>%
+  filter(year == 2020)
+
+state_lookup <- data.frame(
+  region     = state.abb,
+  state_name = tolower(state.name),
+  stringsAsFactors = FALSE
+)
+#add state names for mapping
+gs_2020_elec_named <- gs_2020_elec %>%
+  left_join(state_lookup, by = "region")
+
+# Base US Map
+# TODO: Consider improving map from "maps" to "sf" lib and use better projections
+us_map <- map_data("state") %>%
+  rename(state_name = region)
+
+# Join gs data with map data
+map_df_2020_elec <- us_map %>%
+  left_join(gs_2020_elec_named,
+            by = "state_name",
+            relationship = "many-to-many") %>%
+  filter(!is.na(scenario))   # <--- drop NA scenario rows
+
+#Plot with 2x2 facets:
+ggplot(map_df_2020_elec,
+       aes(x = long, y = lat, group = group)) +
+  geom_polygon(aes(fill = gini_simpson),
+               color = "white", size = 0.2) +
+  coord_fixed(1.3) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  facet_wrap(~ scenario, ncol = 2) +  # 2x2 layout
+  labs(
+    title = "Diversity of electricity water use sources (Gini–Simpson), 2020",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    strip.text      = element_text(size = 9),
+    plot.title      = element_text(hjust = 0.5)
+  )
+# All the scenarios look VERY similar with their Gini-Values, we should check if they differ
+gs_spread_elec <- gini_simpson_elec_water %>%
+  group_by(region, year) %>%
+  summarize(
+    min_gs = min(gini_simpson, na.rm = TRUE),
+    max_gs = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+# Overall summary of how big the differences are
+summary(gs_spread_elec$range_gs)
+summary(gs_spread_elec$sd_gs)
+# Scenario differences at a snapshot year
+year_sel <- 2020
+
+gs_spread_elec_year <- gini_simpson_elec_water %>%
+  filter(year == year_sel) %>%
+  group_by(region) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  arrange(desc(range_gs))
+#head(gs_spread_elec_year, 20)
+# Plot this:
+ggplot(gs_spread_elec_year,
+       aes(x = reorder(region, range_gs),
+           y = range_gs)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = paste("Scenario spread in Gini–Simpson by state, year", year_sel),
+    x = "State (region)",
+    y = "Range of GS across scenarios"
+  ) +
+  theme_minimal()
+
+# 3.2.2.2. Elec - Heat Maps of Gini-Simpson Index 2020 to 2100 -------
+
+## Standard G.S.I. value heatmap
+ggplot(gini_simpson_elec_water,
+       aes(x = year,
+           y = region,
+           fill = gini_simpson)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  labs(
+    title = "Electricity water use-source diversity (Gini–Simpson)\nby state, year, and scenario",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Delta G.S.I (change in gs relative to first year)
+ggplot(gs_delta_elec,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # negative (less diverse)
+    mid      = "white",
+    high     = "#2166ac",  # positive (more diverse)
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_elec)
+  ) +
+  labs(
+    title = paste("Change in electricity water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_elec),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Non-zero Delta G.S.I.
+# Find the regions that actualy have a non-zero delta
+regions_varying_gs <- gs_delta_elec %>%
+  summarize(
+    any_change = any(!is.na(gs_delta) & gs_delta != 0),
+    .by = region
+  ) %>%
+  filter(any_change) %>%
+  pull(region)
+# filter heat maps to those non-zero regions
+gs_delta_elec_heat_varying <- gs_delta_elec %>%
+  filter(region %in% regions_varying_gs)
+# plot
+ggplot(gs_delta_elec_heat_varying,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",
+    mid      = "white",
+    high     = "#2166ac",
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_elec)
+  ) +
+  labs(
+    title = paste("Change in electricity water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_elec,
+                  "(only states with non-zero change)"),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+# 3.2.3. Plots for Industrial Water use ----
+# 3.2.3.1. Ind - State Maps of Gini-Simpson Index for 2020 ----
+
+# Filter to 2020 Gini-Simpson(GS)
+gs_2020_ind <- gini_simpson_ind_water %>%
+  filter(year == 2020)
+
+state_lookup <- data.frame(
+  region     = state.abb,
+  state_name = tolower(state.name),
+  stringsAsFactors = FALSE
+)
+#add state names for mapping
+gs_2020_ind_named <- gs_2020_ind %>%
+  left_join(state_lookup, by = "region")
+
+# Base US Map
+# TODO: Consider improving map from "maps" to "sf" lib and use better projections
+us_map <- map_data("state") %>%
+  rename(state_name = region)
+
+# Join gs data with map data
+map_df_2020_ind <- us_map %>%
+  left_join(gs_2020_ind_named,
+            by = "state_name",
+            relationship = "many-to-many") %>%
+  filter(!is.na(scenario))   # <--- drop NA scenario rows
+
+#Plot with 2x2 facets:
+ggplot(map_df_2020_ind,
+       aes(x = long, y = lat, group = group)) +
+  geom_polygon(aes(fill = gini_simpson),
+               color = "white", size = 0.2) +
+  coord_fixed(1.3) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  facet_wrap(~ scenario, ncol = 2) +  # 2x2 layout
+  labs(
+    title = "Diversity of industrial water use sources (Gini–Simpson), 2020",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    strip.text      = element_text(size = 9),
+    plot.title      = element_text(hjust = 0.5)
+  )
+# All the scenarios look VERY similar with their Gini-Values, we should check if they differ
+gs_spread_ind <- gini_simpson_ind_water %>%
+  group_by(region, year) %>%
+  summarize(
+    min_gs = min(gini_simpson, na.rm = TRUE),
+    max_gs = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+# Overall summary of how big the differences are
+summary(gs_spread_ind$range_gs)
+summary(gs_spread_ind$sd_gs)
+# Scenario differences at a snapshot year
+year_sel <- 2020
+
+gs_spread_ind_year <- gini_simpson_ind_water %>%
+  filter(year == year_sel) %>%
+  group_by(region) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  arrange(desc(range_gs))
+#head(gs_spread_ind_year, 20)
+# Plot this:
+ggplot(gs_spread_ind_year,
+       aes(x = reorder(region, range_gs),
+           y = range_gs)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = paste("Scenario spread in Gini–Simpson by state, year", year_sel),
+    x = "State (region)",
+    y = "Range of GS across scenarios"
+  ) +
+  theme_minimal()
+
+# 3.2.3.2. Ind - Heat Maps of Gini-Simpson Index 2020 to 2100 -------
+
+## Standard G.S.I. value heatmap
+ggplot(gini_simpson_ind_water,
+       aes(x = year,
+           y = region,
+           fill = gini_simpson)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  labs(
+    title = "Industrial water use-source diversity (Gini–Simpson)\nby state, year, and scenario",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Delta G.S.I (change in gs relative to first year)
+ggplot(gs_delta_ind,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # negative (less diverse)
+    mid      = "white",
+    high     = "#2166ac",  # positive (more diverse)
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_ind)
+  ) +
+  labs(
+    title = paste("Change in Industrial water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_ind),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Non-zero Delta G.S.I.
+# Find the regions that actualy have a non-zero delta
+regions_varying_gs <- gs_delta_ind %>%
+  summarize(
+    any_change = any(!is.na(gs_delta) & gs_delta != 0),
+    .by = region
+  ) %>%
+  filter(any_change) %>%
+  pull(region)
+# filter heat maps to those non-zero regions
+gs_delta_ind_heat_varying <- gs_delta_ind %>%
+  filter(region %in% regions_varying_gs)
+# plot
+ggplot(gs_delta_ind_heat_varying,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",
+    mid      = "white",
+    high     = "#2166ac",
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_ind)
+  ) +
+  labs(
+    title = paste("Change in industrial water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_ind,
+                  "(only states with non-zero change)"),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+# 3.2.x. Plots for Sector Comparison ----
+
+# Snapshot plot -> (useful to change scenario and year)
+scenario_sel <- "rcp85hotter_ssp5"
+year_sel     <- 2050
+gs_snap <- gs_compare %>%
+  filter(scenario == scenario_sel,
+         year     == year_sel)
+ggplot(gs_snap,
+       aes(x = gs_elec,
+           y = gs_ind,
+           label = region)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey60") +
+  geom_point() +
+  geom_text(size = 3, vjust = -0.5) +
+  coord_equal() +
+  labs(
+    title = paste("Industrial vs Electricity water-source diversity\n",
+                  scenario_sel, "–", year_sel),
+    x = "GS (Electricity Water Use)",
+    y = "GS (Industrial Water Use)"
+  ) +
+  theme_minimal()
+
+# Plot for Relative Water Source Diversity (facetwrap heatmaps)
+years_sel <- sort(unique(gs_compare$year))
+
+gs_diff_heat <- gs_compare %>%
+  mutate(gs_diff = gs_ind - gs_elec) %>%
+  filter(year %in% years_sel)
+
+ggplot(gs_compare,
+       aes(x = year,
+           y = region,
+           fill = gs_diff)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # industry less diverse than elec
+    mid      = "white",
+    high     = "#2166ac",  # industry more diverse than elec
+    midpoint = 0,
+    na.value = "grey90",
+    name     = "GS_ind - GS_elec"
+  ) +
+  labs(
+    title = "Relative water-source diversity (Industry - Electricity)\nby state, year, and scenario",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+
+# Data Processing/Visualization for the CHANGE in relative water-source diversity
+
+baseline_year <- 2020
+gs_diff_delta <- gs_compare %>%
+  group_by(scenario, region) %>%
+  mutate(
+    diff_base  = gs_diff[year == baseline_year][1],   # baseline GS_ind - GS_elec
+    diff_delta = gs_diff - diff_base                  # change vs 2020
+  ) %>%
+  ungroup()
+
+years_sel <- sort(unique(gs_diff_delta$year))
+# e.g.: years_sel <- seq(2020, 2100, by = 5)
+
+gs_diff_delta_heat <- gs_diff_delta %>%
+  filter(year %in% years_sel)
+
+ggplot(gs_diff_delta_heat,
+       aes(x = year,
+           y = region,
+           fill = diff_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # industry becomes less diverse vs elec than in 2020
+    mid      = "white",
+    high     = "#2166ac",  # industry becomes more diverse vs elec than in 2020
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ(GS_ind - GS_elec)\nvs ", baseline_year)
+  ) +
+  labs(
+    title = paste(
+      "Change in relative water-source diversity (Industry - Electricity)\n",
+      "relative to", baseline_year
+    ),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+#Keep only those states that ever have a meaningful difference in GS_ind − GS_elec
+threshold <- 0.025
+
+gs_compare_sig <- gs_compare %>%
+  mutate(gs_diff = gs_ind - gs_elec)
+
+regions_significant <- gs_compare_sig %>%
+  group_by(region) %>%
+  summarize(
+    any_large = any(abs(gs_diff) > threshold, na.rm = TRUE),
+    .groups   = "drop"
+  ) %>%
+  filter(any_large) %>%
+  pull(region)
+
+years_sel <- sort(unique(gs_compare_sig$year))  # or seq(2020, 2100, by = 5)
+
+gs_diff_heat_sig <- gs_compare_sig %>%
+  filter(
+    year   %in% years_sel,
+    region %in% regions_significant
+  )
+
+ggplot(gs_diff_heat_sig,
+       aes(x = year,
+           y = region,
+           fill = gs_diff)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # industry less diverse than elec
+    mid      = "white",
+    high     = "#2166ac",  # industry more diverse than elec
+    midpoint = 0,
+    na.value = "grey90",
+    name     = "GS_ind - GS_elec"
+  ) +
+  labs(
+    title = "Relative water-source diversity (Industry - Electricity)\nby state, year, and scenario\n(only states with |diff| > 0.025 at least once)",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
 # 4. Energy-water analysis ----------------------------------------------------
 
-# 4.1 Process energy-water data ----
+# 4.1. Process energy-water data ----
+
+# 4.1.1. Aggregate Energy for Water ----
+
+# 4.1.2. Aggregate Water for Energy ----
+
+# Clean up initial df
+water_4_energy <- energy_water_L1 %>%
+  filter(level == 1) %>%
+  select(-c("ssp", "rcp","source_key", "source_position","target_position", "level","color","units","diagram"))
+# columns now: scenario, region, year, source, target, value
+
+# Define sector groups for "water for energy" (W4E)
+water_sector_map <- tribble(
+  ~target,                ~sector_group,
+  "Irrigation Water Use", "Agriculture",
+  "Livestock Water Use",  "Agriculture",
+  "Domestic Water Use",   "PublicWaterSupply",
+  "Industrial Water Use", "Industry",
+  "Mining Water Use",     "Mining",
+  "Electricity Water Use","Electricity"
+  # add more rows here later if you decide to treat municipal water, wastewater separately
+)
+
+# We want to avoid double counting so we'll use:
+# source = "Pacific and Arctic Coast" → target = "Electricity Water Use" #Structure, instead of
+# source = "Electricity Water Use" → target = "Gen III"
+water_4e_tagged <- water_4_energy %>%
+  inner_join(water_sector_map, by = "target")
+
+# State-level W4E by sector
+water_sector_state <- water_4e_tagged %>%
+  group_by(scenario, region, year, sector_group) %>%
+  summarize(
+    water_km3 = sum(value, na.rm = TRUE),
+    .groups   = "drop"
+  )
+
+# National-level W4E by sector
+water_sector_national <- water_sector_state %>%
+  group_by(scenario, year, sector_group) %>%
+  summarize(
+    water_km3 = sum(water_km3, na.rm = TRUE),
+    .groups   = "drop"
+  )
+
 
 # 4.2 Visualize energy-water data ----
 
+# 4.1.1. Plots for Aggregate Energy for Water ----
+
+# 4.2.2. Plots for Aggregate Water for Energy ----
+
+# National W4E by sector over time, faceted by scenario
+ggplot(water_sector_national,
+       aes(x = year,
+           y = water_km3,
+           color = sector_group)) +
+  geom_line() +
+  facet_wrap(~ scenario) +
+  labs(
+    title = "National water demand by sector (W4E) by scenario",
+    x = "Year",
+    y = "Water demand (km³)",
+    color = "Sector"
+  ) +
+  theme_minimal()
+
+# State‑level W4E for selected year, faceted by sector
+year_sel <- 2050
+
+ggplot(water_sector_state %>%
+         filter(year == year_sel),
+       aes(x = region,
+           y = water_km3,
+           fill = sector_group)) +
+  geom_col(position = "dodge") +
+  coord_flip() +
+  facet_wrap(~ scenario) +
+  labs(
+    title = paste("State-level water demand by sector (W4E), year", year_sel),
+    x = "State (region)",
+    y = "Water demand (km³)",
+    fill = "Sector"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+# State‑level W4E for selected year, faceted by sector, WITHOUT AG
+ggplot(water_sector_state %>%
+         filter(year == year_sel) %>% filter(sector_group != "Agriculture"),
+       aes(x = region,
+           y = water_km3,
+           fill = sector_group)) +
+  geom_col(position = "dodge") +
+  coord_flip() +
+  facet_wrap(~ scenario) +
+  labs(
+    title = paste("State-level water demand by sector (W4E), year", year_sel),
+    x = "State (region)",
+    y = "Water demand (km³)",
+    fill = "Sector"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+
+## Sample Centroid Plot
+
+# Base US map
+us_map <- map_data("state") %>%
+  rename(state_name = region)
+
+# Approximate centroids: mean lon/lat per state polygon
+us_centroids <- us_map %>%
+  group_by(state_name) %>%
+  summarize(
+    lon = mean(long),
+    lat = mean(lat),
+    .groups = "drop"
+  )
+
+# Abbrev -> state_name lookup (same as before)
+state_lookup <- data.frame(
+  region     = state.abb,
+  state_name = tolower(state.name),
+  stringsAsFactors = FALSE
+)
+
+# water_sector_state: scenario, region (state abbr), year, sector_group, water_km3
+
+scenario_sel <- "rcp45hotter_ssp3"
+year_sel     <- 2050
+
+# Optionally focus on a subset of sectors to reduce clutter
+sectors_focus <- c("Agriculture", "PublicWaterSupply", "Electricity")  # adjust as needed
+
+water_state_plot <- water_sector_state %>%
+  filter(
+    scenario == scenario_sel,
+    year     == year_sel,
+    sector_group %in% sectors_focus
+  ) %>%
+  left_join(state_lookup, by = "region") %>%
+  left_join(us_centroids,   by = "state_name")
+
+water_state_plot <- water_state_plot %>%
+  arrange(desc(water_km3))  # largest circles drawn first
+
+#Plot
+ggplot() +
+  # Base map
+  geom_polygon(
+    data = us_map,
+    aes(x = long, y = lat, group = group),
+    fill = "grey95", color = "white", size = 0.2
+  ) +
+  coord_fixed(1.3) +
+
+  # Circles at state centroids
+  geom_point(
+    data = water_state_plot,
+    aes(x = lon, y = lat, size = water_km3, fill = sector_group),
+    shape = 21, alpha = 0.6, color = "black"
+  ) +
+
+  scale_size_continuous(
+    range = c(2, 15),  # adjust min/max circle sizes
+    name  = "Water use (km³)"
+  ) +
+  scale_fill_brewer(
+    palette = "Set2",
+    name    = "Sector"
+  ) +
+  labs(
+    title = paste(
+      "State-level water demand by sector (W4E):",
+      scenario_sel, "–", year_sel
+    ),
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    plot.title      = element_text(hjust = 0.5)
+  )
 
 # 5. Previous analysis / reference code ---------------------------------------
 
