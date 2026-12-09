@@ -131,8 +131,10 @@ water_shares <- water_arch_wide %>%
 water_for_elec <- water_df %>%
   filter(level == 1) %>%
   select(-c("ssp", "rcp","level","color","units","diagram")) %>%
-  filter(target == "Electricity Water Use") %>%
-  group_by(scenario, region, year, source)
+  filter(target == "Electricity Water Use")
+
+# 3.1.2.1. Gini-Simpson for Electricity Water Use ----
+
 ## Create Gini-Simpson Index
 gini_simpson_elec_water <- water_for_elec %>%
   group_by(scenario, region, year) %>%
@@ -159,12 +161,15 @@ gs_delta_elec <- gini_simpson_elec_water %>%
   ungroup()
 
 # 3.1.3. Industrial Water Use ----
-## Create water inputs for electricity water use df
+
+## Create water inputs for industry water use df
 water_for_ind <- water_df %>%
   filter(level == 1) %>%
   select(-c("ssp", "rcp","level","color","units","diagram")) %>%
-  filter(target == "Industrial Water Use") %>%
-  group_by(scenario, region, year, source)
+  filter(target == "Industrial Water Use")
+
+# 3.1.3.1. Gini-Simpson for Industrial Water Use ----
+
 ## Create Gini-Simpson Index
 gini_simpson_ind_water <- water_for_ind %>%
   group_by(scenario, region, year) %>%
@@ -190,6 +195,123 @@ gs_delta_ind <- gini_simpson_elec_water %>%
   ) %>%
   ungroup()
 
+# 3.1.4. Agricultural Water Use ----
+
+## Create water inputs for agricultural water use df
+## Combine Irrigation + Livestock water use for diversity over sources
+water_for_ag <- water_df %>%
+  filter(level == 1) %>%
+  select(-c("ssp", "rcp","level","color","units","diagram")) %>%
+  filter(target %in% c("Irrigation Water Use",
+                       "Livestock Water Use")) %>%
+  group_by(scenario, region, year, source) %>%  # aggregate across ag targets per source
+  summarize(
+    value = sum(value, na.rm = TRUE), # value is now total water for ag per source
+    .groups = "drop_last"
+  )
+# 3.1.4.1. Gini-Simpson for Agricultural Water Use ----
+
+## Create Gini-Simpson Index for Agricultural Water Use
+gini_simpson_ag_water <- water_for_ag %>%
+  group_by(scenario, region, year) %>%
+  mutate(
+    total = sum(value, na.rm = TRUE),
+    p     = if_else(total > 0, value / total, NA_real_)   # p is source share of regional water use for ag for a given year
+  ) %>%
+  summarize(
+    R = n_distinct(source),
+    gini_simpson = if_else(
+      all(is.na(p)) | total[1] == 0,
+      NA_real_,
+      1 - sum(p^2, na.rm = TRUE)
+    ),
+    .groups = "drop"
+  )
+
+## Calculate Gini-Simpson Index change over the years for Ag
+baseline_year_ag <- 2020
+
+gs_delta_ag <- gini_simpson_ag_water %>%
+  group_by(scenario, region) %>%
+  mutate(
+    gs_base = gini_simpson[year == baseline_year_ag][1],
+    gs_delta = gini_simpson - gs_base
+  ) %>%
+  ungroup()
+
+
+# 3.1.5. Domestic Water Use ----
+
+## Create water inputs for domestic water use df
+water_for_dom <- water_df %>%
+  filter(level == 1) %>%
+  select(-c("ssp", "rcp","level","color","units","diagram")) %>%
+  filter(target == "Domestic Water Use")
+
+# 3.1.5.1. Gini-Simpson for Domestic Water Use ----
+
+## Create Gini-Simpson Index for Domestic Water Use
+gini_simpson_dom_water <- water_for_dom %>%
+  group_by(scenario, region, year) %>%
+  mutate(
+    total = sum(value, na.rm = TRUE),
+    p     = if_else(total > 0, value / total, NA_real_)
+  ) %>%
+  summarize(
+    R = n_distinct(source),
+    gini_simpson = if_else(
+      all(is.na(p)) | total[1] == 0,
+      NA_real_,
+      1 - sum(p^2, na.rm = TRUE)
+    ),
+    .groups = "drop"
+  )
+
+## Calculate Gini-Simpson Index change over the years for Domestic
+baseline_year_dom <- 2020
+gs_delta_dom <- gini_simpson_dom_water %>%
+  group_by(scenario, region) %>%
+  mutate(
+    gs_base = gini_simpson[year == baseline_year_dom][1],
+    gs_delta = gini_simpson - gs_base
+  ) %>%
+  ungroup()
+# 3.1.6. Mining Water Use ----
+
+## Create water inputs for mining water use df
+water_for_mining <- water_df %>%
+  filter(level == 1) %>%
+  select(-c("ssp", "rcp","level","color","units","diagram")) %>%
+  filter(target == "Mining Water Use")
+
+# 3.1.6.1. Gini-Simpson for Mining Water Use ----
+
+## Create Gini-Simpson Index for Mining Water Use
+gini_simpson_mining_water <- water_for_mining %>%
+  group_by(scenario, region, year) %>%
+  mutate(
+    total = sum(value, na.rm = TRUE),
+    p     = if_else(total > 0, value / total, NA_real_)
+  ) %>%
+  summarize(
+    R = n_distinct(source),
+    gini_simpson = if_else(
+      all(is.na(p)) | total[1] == 0,
+      NA_real_,
+      1 - sum(p^2, na.rm = TRUE)
+    ),
+    .groups = "drop"
+  )
+
+## Calculate Gini-Simpson Index change over the years for Mining
+baseline_year_mining <- 2020
+gs_delta_mining <- gini_simpson_mining_water %>%
+  group_by(scenario, region) %>%
+  mutate(
+    gs_base = gini_simpson[year == baseline_year_mining][1],
+    gs_delta = gini_simpson - gs_base
+  ) %>%
+  ungroup()
 # 3.1.x. Sectoral Comparisons ----
 
 gs_compare <- gini_simpson_elec_water %>%
@@ -317,9 +439,8 @@ ggplot(water_arch_types_varying_ordered,
     axis.text.y = element_text(size = 6)
   )
 
-## TODO: Try to do this not just for the 3 selected years,
-# noticed that there are a lot more regions that change over time
-# but just not in one of the 3 selected years, think about how to visualize that
+## Note: The Above Method missies out on archetype changes beyond the selected
+## years. Notice that there are a lot more regions that change over time
 regions_varying_full <- water_shares %>%
   group_by(region) %>%
   summarize(
@@ -333,7 +454,7 @@ regions_varying_full <- water_shares %>%
 # creating a refined dataset for changing regions
 water_arch_types_varying_full <- water_shares %>%
   filter(region %in% regions_varying_full)
-# plot the 3 years, varying
+# plot all years, varying
 ggplot(water_arch_types_varying_full,
        aes(x = factor(year),
            y = region,
@@ -361,7 +482,48 @@ ggplot(water_arch_types_varying_full,
     axis.text.y = element_text(size = 6)
   )
 
-
+# Now make a plot to display unchanging archetypes
+# First get a list of regions that never change
+regions_unvarying_full <- water_shares %>%
+  group_by(region) %>%
+  summarize(
+    n_arch = n_distinct(archetype[!is.na(archetype)]),
+    .groups = "drop"
+  ) %>%
+  filter(n_arch == 1) %>%
+  pull(region)
+# Next, filter by those regions:
+water_arch_types_unvarying_full <- water_shares %>%
+  filter(region %in% regions_unvarying_full) %>%
+  filter(scenario == "rcp45hotter_ssp3") %>% # can pick any scenario doesn't matter
+  filter(year == 2020) %>% # can pick any year doesn't matter
+  select(-c("scenario"))
+# Create a plot for the unchanging archetypes
+ggplot(water_arch_types_unvarying_full,
+       aes(x = factor(year),
+           y = region,
+           fill = archetype)) +
+  geom_tile(color = "grey80") +
+  scale_fill_manual(
+    values = c(
+      "100%SW"  = "#1f78b4",
+      "%SW>%GW" = "#a6cee3",
+      "%GW>%SW" = "#cab2d6",
+      "100%GW"  = "#6a3d9a",
+      "No water" = "grey90",
+      "Tie"     = "orange"
+    )
+  ) +
+  labs(
+    title = "Water source archetypes (only states that don't change)",
+    x = "Year",
+    y = "State (region)",
+    fill = "Archetype"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6)
+  ) # just crop out the bottom of the figure
 
 # 3.2.2. Plots for Electricity Water use ----
 
@@ -428,6 +590,19 @@ gs_spread_elec <- gini_simpson_elec_water %>%
 # Overall summary of how big the differences are
 summary(gs_spread_elec$range_gs)
 summary(gs_spread_elec$sd_gs)
+# MAX variance across scenarios AND years
+gs_spread_elec_sum <- gini_simpson_elec_water %>%
+  group_by(region) %>%
+  summarize(
+    min_gs = min(gini_simpson, na.rm = TRUE),
+    max_gs = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+# If we look at a G.S. map (us state map), what is the MAX a given value could be
+# off by
+
 # Scenario differences at a snapshot year
 year_sel <- 2020
 
@@ -552,6 +727,7 @@ ggplot(gs_delta_elec_heat_varying,
   )
 
 # 3.2.3. Plots for Industrial Water use ----
+
 # 3.2.3.1. Ind - State Maps of Gini-Simpson Index for 2020 ----
 
 # Filter to 2020 Gini-Simpson(GS)
@@ -615,6 +791,16 @@ gs_spread_ind <- gini_simpson_ind_water %>%
 # Overall summary of how big the differences are
 summary(gs_spread_ind$range_gs)
 summary(gs_spread_ind$sd_gs)
+# MAX variance across scenarios AND years
+gs_spread_ind_sum <- gini_simpson_ind_water %>%
+  group_by(region) %>%
+  summarize(
+    min_gs = min(gini_simpson, na.rm = TRUE),
+    max_gs = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
 # Scenario differences at a snapshot year
 year_sel <- 2020
 
@@ -737,6 +923,621 @@ ggplot(gs_delta_ind_heat_varying,
     strip.text  = element_text(size = 9),
     plot.title  = element_text(hjust = 0.5)
   )
+
+# 3.2.4. Plots for Agricultural Water use ----
+
+# 3.2.4.1. Ag - State Maps of Gini-Simpson Index for 2020 ----
+
+# Filter to 2020 Gini-Simpson(GS) for Agriculture
+gs_2020_ag <- gini_simpson_ag_water %>%
+  filter(year == 2020)
+
+state_lookup <- data.frame(
+  region     = state.abb,
+  state_name = tolower(state.name),
+  stringsAsFactors = FALSE
+)
+
+# add state names for mapping
+gs_2020_ag_named <- gs_2020_ag %>%
+  left_join(state_lookup, by = "region")
+
+# Base US Map
+# TODO: Consider improving map from "maps" to "sf" lib and use better projections
+us_map <- map_data("state") %>%
+  rename(state_name = region)
+
+# Join gs data with map data
+map_df_2020_ag <- us_map %>%
+  left_join(gs_2020_ag_named,
+            by = "state_name",
+            relationship = "many-to-many") %>%
+  filter(!is.na(scenario))
+
+# Plot with 2x2 facets:
+ggplot(map_df_2020_ag,
+       aes(x = long, y = lat, group = group)) +
+  geom_polygon(aes(fill = gini_simpson),
+               color = "white", size = 0.2) +
+  coord_fixed(1.3) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  facet_wrap(~ scenario, ncol = 2) +
+  labs(
+    title = "Diversity of agricultural water use sources (Gini–Simpson), 2020",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    strip.text      = element_text(size = 9),
+    plot.title      = element_text(hjust = 0.5)
+  )
+# All the scenarios look VERY similar with their Gini-Values, we should check if they differ
+gs_spread_ag <- gini_simpson_ag_water %>%
+  group_by(region, year) %>%
+  summarize(
+    min_gs = min(gini_simpson, na.rm = TRUE),
+    max_gs = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+# Overall summary of how big the differences are
+summary(gs_spread_ag$range_gs)
+summary(gs_spread_ag$sd_gs)
+# MAX variance across scenarios AND years
+gs_spread_ag_sum <- gini_simpson_ag_water %>%
+  group_by(region) %>%
+  summarize(
+    min_gs = min(gini_simpson, na.rm = TRUE),
+    max_gs = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+# Scenario differences at a snapshot year
+year_sel <- 2090
+
+gs_spread_ag_year <- gini_simpson_ag_water %>%
+  filter(year == year_sel) %>%
+  group_by(region) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  arrange(desc(range_gs))
+#head(gs_spread_ind_year, 20)
+# Plot this:
+ggplot(gs_spread_ag_year,
+       aes(x = reorder(region, range_gs),
+           y = range_gs)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = paste("Scenario spread in Gini–Simpson by state, year", year_sel),
+    x = "State (region)",
+    y = "Range of GS across scenarios"
+  ) +
+  theme_minimal()
+
+# 3.2.4.2. Ag - Heat Maps of Gini-Simpson Index 2020 to 2100 -------
+
+## Standard G.S.I. value heatmap for Agriculture
+ggplot(gini_simpson_ag_water,
+       aes(x = year,
+           y = region,
+           fill = gini_simpson)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  labs(
+    title = "Agricultural water use-source diversity (Gini–Simpson)\nby state, year, and scenario",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Delta G.S.I (change in gs relative to first year) for Agriculture
+ggplot(gs_delta_ag,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # negative (less diverse)
+    mid      = "white",
+    high     = "#2166ac",  # positive (more diverse)
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_ag)
+  ) +
+  labs(
+    title = paste("Change in agricultural water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_ag),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Non-zero Delta G.S.I for Agriculture
+
+# Find the regions that actually have a non-zero delta
+regions_varying_gs_ag <- gs_delta_ag %>%
+  summarize(
+    any_change = any(!is.na(gs_delta) & gs_delta != 0),
+    .by = region
+  ) %>%
+  filter(any_change) %>%
+  pull(region)
+
+# filter heat maps to those non-zero regions
+gs_delta_ag_heat_varying <- gs_delta_ag %>%
+  filter(region %in% regions_varying_gs_ag)
+
+# plot
+ggplot(gs_delta_ag_heat_varying,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",
+    mid      = "white",
+    high     = "#2166ac",
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_ag)
+  ) +
+  labs(
+    title = paste("Change in agricultural water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_ag,
+                  "(only states with non-zero change)"),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+# 3.2.5. Plots for Domestic Water use ----
+
+# 3.2.5.1. Dom - State Maps of Gini-Simpson Index for 2020 ----
+
+# Filter to 2020 Gini-Simpson(GS) for Domestic
+gs_2020_dom <- gini_simpson_dom_water %>%
+  filter(year == 2020)
+
+state_lookup <- data.frame(
+  region     = state.abb,
+  state_name = tolower(state.name),
+  stringsAsFactors = FALSE
+)
+
+# add state names for mapping
+gs_2020_dom_named <- gs_2020_dom %>%
+  left_join(state_lookup, by = "region")
+
+# Base US Map
+# TODO: Consider improving map from "maps" to "sf" lib and use better projections
+us_map <- map_data("state") %>%
+  rename(state_name = region)
+
+# Join gs data with map data
+map_df_2020_dom <- us_map %>%
+  left_join(gs_2020_dom_named,
+            by = "state_name",
+            relationship = "many-to-many") %>%
+  filter(!is.na(scenario))
+
+# Plot with 2x2 facets:
+ggplot(map_df_2020_dom,
+       aes(x = long, y = lat, group = group)) +
+  geom_polygon(aes(fill = gini_simpson),
+               color = "white", size = 0.2) +
+  coord_fixed(1.3) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  facet_wrap(~ scenario, ncol = 2) +
+  labs(
+    title = "Diversity of domestic water use sources (Gini–Simpson), 2020",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    strip.text      = element_text(size = 9),
+    plot.title      = element_text(hjust = 0.5)
+  )
+
+# All the scenarios look VERY similar with their Gini-Values, we should check if they differ
+gs_spread_dom <- gini_simpson_dom_water %>%
+  group_by(region, year) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+# Overall summary of how big the differences are
+summary(gs_spread_dom$range_gs)
+summary(gs_spread_dom$sd_gs)
+
+# MAX variance across scenarios AND years
+gs_spread_dom_sum <- gini_simpson_dom_water %>%
+  group_by(region) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+# Scenario differences at a snapshot year
+year_sel_dom <- 2020
+gs_spread_dom_year <- gini_simpson_dom_water %>%
+  filter(year == year_sel_dom) %>%
+  group_by(region) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  arrange(desc(range_gs))
+# head(gs_spread_dom_year, 20)
+
+# Plot this:
+ggplot(gs_spread_dom_year,
+       aes(x = reorder(region, range_gs),
+           y = range_gs)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = paste("Scenario spread in domestic Gini–Simpson by state, year", year_sel_dom),
+    x = "State (region)",
+    y = "Range of GS across scenarios"
+  ) +
+  theme_minimal()
+
+# 3.2.5.2. Dom - Heat Maps of Gini-Simpson Index 2020 to 2100 -------
+
+## Standard G.S.I. value heatmap for Domestic
+ggplot(gini_simpson_dom_water,
+       aes(x = year,
+           y = region,
+           fill = gini_simpson)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  labs(
+    title = "Domestic water use-source diversity (Gini–Simpson)\nby state, year, and scenario",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Delta G.S.I (change in gs relative to first year) for Domestic
+ggplot(gs_delta_dom,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # negative (less diverse)
+    mid      = "white",
+    high     = "#2166ac",  # positive (more diverse)
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_dom)
+  ) +
+  labs(
+    title = paste("Change in domestic water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_dom),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Non-zero Delta G.S.I for Domestic
+
+# Find the regions that actually have a non-zero delta
+regions_varying_gs_dom <- gs_delta_dom %>%
+  summarize(
+    any_change = any(!is.na(gs_delta) & gs_delta != 0),
+    .by = region
+  ) %>%
+  filter(any_change) %>%
+  pull(region)
+
+# filter heat maps to those non-zero regions
+gs_delta_dom_heat_varying <- gs_delta_dom %>%
+  filter(region %in% regions_varying_gs_dom)
+
+# plot
+ggplot(gs_delta_dom_heat_varying,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",
+    mid      = "white",
+    high     = "#2166ac",
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_dom)
+  ) +
+  labs(
+    title = paste("Change in domestic water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_dom,
+                  "(only states with non-zero change)"),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+# 3.2.6. Plots for Mining Water use ----
+
+# 3.2.6.1. Mining - State Maps of Gini-Simpson Index for 2020 ----
+
+# Filter to 2020 Gini-Simpson(GS) for Mining
+gs_2020_mining <- gini_simpson_mining_water %>%
+  filter(year == 2020)
+
+state_lookup <- data.frame(
+  region     = state.abb,
+  state_name = tolower(state.name),
+  stringsAsFactors = FALSE
+)
+
+# add state names for mapping
+gs_2020_mining_named <- gs_2020_mining %>%
+  left_join(state_lookup, by = "region")
+
+# Base US Map
+# TODO: Consider improving map from "maps" to "sf" lib and use better projections
+us_map <- map_data("state") %>%
+  rename(state_name = region)
+
+# Join gs data with map data
+map_df_2020_mining <- us_map %>%
+  left_join(gs_2020_mining_named,
+            by = "state_name",
+            relationship = "many-to-many") %>%
+  filter(!is.na(scenario))
+
+# Plot with 2x2 facets:
+ggplot(map_df_2020_mining,
+       aes(x = long, y = lat, group = group)) +
+  geom_polygon(aes(fill = gini_simpson),
+               color = "white", size = 0.2) +
+  coord_fixed(1.3) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  facet_wrap(~ scenario, ncol = 2) +
+  labs(
+    title = "Diversity of mining water use sources (Gini–Simpson), 2020",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    strip.text      = element_text(size = 9),
+    plot.title      = element_text(hjust = 0.5)
+  )
+
+# All the scenarios look VERY similar with their Gini-Values, we should check if they differ
+gs_spread_mining <- gini_simpson_mining_water %>%
+  group_by(region, year) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+# Overall summary of how big the differences are
+summary(gs_spread_mining$range_gs)
+summary(gs_spread_mining$sd_gs)
+
+# MAX variance across scenarios AND years
+gs_spread_mining_sum <- gini_simpson_mining_water %>%
+  group_by(region) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+# Scenario differences at a snapshot year
+year_sel_mining <- 2020
+gs_spread_mining_year <- gini_simpson_mining_water %>%
+  filter(year == year_sel_mining) %>%
+  group_by(region) %>%
+  summarize(
+    min_gs   = min(gini_simpson, na.rm = TRUE),
+    max_gs   = max(gini_simpson, na.rm = TRUE),
+    range_gs = max_gs - min_gs,
+    sd_gs    = sd(gini_simpson, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  arrange(desc(range_gs))
+# head(gs_spread_mining_year, 20)
+
+# Plot this:
+ggplot(gs_spread_mining_year,
+       aes(x = reorder(region, range_gs),
+           y = range_gs)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = paste("Scenario spread in mining Gini–Simpson by state, year", year_sel_mining),
+    x = "State (region)",
+    y = "Range of GS across scenarios"
+  ) +
+  theme_minimal()
+
+# 3.2.6.2. Mining - Heat Maps of Gini-Simpson Index 2020 to 2100 ----
+
+## Standard G.S.I. value heatmap for Mining
+ggplot(gini_simpson_mining_water,
+       aes(x = year,
+           y = region,
+           fill = gini_simpson)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Gini–Simpson"
+  ) +
+  labs(
+    title = "Mining water use-source diversity (Gini–Simpson)\nby state, year, and scenario",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Delta G.S.I (change in gs relative to first year) for Mining
+ggplot(gs_delta_mining,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",  # negative (less diverse)
+    mid      = "white",
+    high     = "#2166ac",  # positive (more diverse)
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_mining)
+  ) +
+  labs(
+    title = paste("Change in mining water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_mining),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Non-zero Delta G.S.I for Mining
+
+# Find the regions that actually have a non-zero delta
+regions_varying_gs_mining <- gs_delta_mining %>%
+  summarize(
+    any_change = any(!is.na(gs_delta) & gs_delta != 0),
+    .by = region
+  ) %>%
+  filter(any_change) %>%
+  pull(region)
+
+# filter heat maps to those non-zero regions
+gs_delta_mining_heat_varying <- gs_delta_mining %>%
+  filter(region %in% regions_varying_gs_mining)
+
+# plot
+ggplot(gs_delta_mining_heat_varying,
+       aes(x = year,
+           y = region,
+           fill = gs_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#b2182b",
+    mid      = "white",
+    high     = "#2166ac",
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Gini–Simpson\nvs ", baseline_year_mining)
+  ) +
+  labs(
+    title = paste("Change in mining water use-source diversity (Δ Gini–Simpson)\n",
+                  "relative to", baseline_year_mining,
+                  "(only states with non-zero change)"),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
 
 # 3.2.x. Plots for Sector Comparison ----
 
