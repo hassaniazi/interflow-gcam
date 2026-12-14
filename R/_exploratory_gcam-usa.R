@@ -325,6 +325,8 @@ gs_compare <- gini_simpson_elec_water %>%
 # 3.2. Visualize water data ----
 
 # 3.2.1. Plots for State-Level Water Source Archetypes ----
+
+# 3.2.1.1 3-year Plots for State-Level Water Source Archetypes ----
 years_sel <- c(2020, 2050, 2100)
 # all water archetypes
 water_arch_types <- water_shares %>%
@@ -439,6 +441,7 @@ ggplot(water_arch_types_varying_ordered,
     axis.text.y = element_text(size = 6)
   )
 
+# 3.2.1.2. All-year Plots for State-Level Water Source Archetypes ----
 ## Note: The Above Method missies out on archetype changes beyond the selected
 ## years. Notice that there are a lot more regions that change over time
 regions_varying_full <- water_shares %>%
@@ -482,6 +485,95 @@ ggplot(water_arch_types_varying_full,
     axis.text.y = element_text(size = 6)
   )
 
+## Based on this(^) there are 4 possible archetype mixes:
+# 1. (Dark Blue & Light Blue) or 100%SW and SW%>GW%
+# 2. (Light Blue & Light Purple) or SW%>GW% and GW%>SW%
+# 3. (All three) 100%SW and SW%>GW% and GW%>SW%
+# 4. (Dark Blue & Light Purple) 100%SW and GW%>SW%
+# Of these, only 1 & 2 are likely to occur, and we could see #3, almost never #4
+# but to be robust, let's tag them all, and then isolate by tag and plot.
+
+# water_arch_types_varying_full already restricted to regions with n_arch > 1
+# create a "tagging" df
+region_archetypes <- water_arch_types_varying_full %>%
+  group_by(region) %>%
+  summarize(
+    has_100SW    = any(archetype == "100%SW",   na.rm = TRUE),
+    has_SW_gt_GW = any(archetype == "%SW>%GW",  na.rm = TRUE),
+    has_GW_gt_SW = any(archetype == "%GW>%SW",  na.rm = TRUE),
+    .groups      = "drop"
+  ) %>%
+  mutate(
+    bucket = case_when(
+      # #1: some dark blue (100%SW) & light blue (%SW>%GW), but no purple
+      has_100SW    & has_SW_gt_GW & !has_GW_gt_SW ~ "bucket1_SW_and_SW>GW",
+      # #2: light blue and purple (%SW>%GW and %GW>%SW), but no 100%SW
+      !has_100SW   & has_SW_gt_GW & has_GW_gt_SW  ~ "bucket2_SW>GW_and_GW>SW",
+      # #3: combination of all three (100%SW, %SW>%GW, %GW>%SW)
+      has_100SW    & has_SW_gt_GW & has_GW_gt_SW  ~ "bucket3_all_three",
+      # #4: dark blue and purple (100%SW and %GW>%SW), but no %SW>%GW
+      has_100SW    & !has_SW_gt_GW & has_GW_gt_SW ~ "bucket4_100SW_and_GW>SW",
+      TRUE                                          ~ "other"
+    )
+  )
+# Quick check for how many in each bucket
+table(region_archetypes$bucket)
+
+# Make a plotting function:
+plot_archetypes_bucket <- function(bucket_id, title_suffix = "") {
+  # regions in this bucket
+  regs <- region_archetypes %>%
+    filter(bucket == bucket_id) %>%
+    pull(region)
+
+  df_bucket <- water_arch_types_varying_full %>%
+    filter(region %in% regs)
+
+  if (nrow(df_bucket) == 0) {
+    message("No regions in ", bucket_id, " — skipping plot.")
+    return(invisible(NULL))
+  }
+
+  ggplot(df_bucket,
+         aes(x = factor(year),
+             y = region,
+             fill = archetype)) +
+    geom_tile(color = "grey80") +
+    facet_wrap(~ scenario) +
+    scale_fill_manual(
+      values = c(
+        "100%SW"  = "#1f78b4",
+        "%SW>%GW" = "#a6cee3",
+        "%GW>%SW" = "#cab2d6",
+        "100%GW"  = "#6a3d9a",
+        "No water" = "grey90",
+        "Tie"     = "orange"
+      )
+    ) +
+    labs(
+      title = paste0(
+        "Water source archetypes (states with ",
+        title_suffix
+      ),
+      x = "Year",
+      y = "State (region)",
+      fill = "Archetype"
+    ) +
+    theme_minimal() +
+    theme(
+      axis.text.y = element_text(size = 6)
+    )
+}
+# Generate the plots for each bucket using the function:
+plot_archetypes_bucket("bucket1_SW_and_SW>GW",
+                             title_suffix = "100%SW & %SW>%GW only)")
+plot_archetypes_bucket("bucket2_SW>GW_and_GW>SW",
+                             title_suffix = "%SW>%GW & %GW>%SW only)")
+plot_archetypes_bucket("bucket3_all_three",
+                             title_suffix = "100%SW, %SW>%GW, %GW>%SW)")
+plot_archetypes_bucket("bucket4_100SW_and_GW>SW",
+                             title_suffix = "- 100%SW & %GW>%SW (if any)")
+
 # Now make a plot to display unchanging archetypes
 # First get a list of regions that never change
 regions_unvarying_full <- water_shares %>%
@@ -524,6 +616,8 @@ ggplot(water_arch_types_unvarying_full,
   theme(
     axis.text.y = element_text(size = 6)
   ) # just crop out the bottom of the figure
+
+
 
 # 3.2.2. Plots for Electricity Water use ----
 
@@ -1739,6 +1833,8 @@ water_sector_national <- water_sector_state %>%
     water_km3 = sum(water_km3, na.rm = TRUE),
     .groups   = "drop"
   )
+
+
 
 
 # 4.2 Visualize energy-water data ----
