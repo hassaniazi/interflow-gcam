@@ -1835,7 +1835,85 @@ water_sector_national <- water_sector_state %>%
   )
 
 
+# 4.1.3. Average Water Intensity of Electricity Generation ----
+# Water intensity = electricity water use (km^3) / electricity (EJ), by
+# state, year, and scenario.
 
+# Water: level 1, target == Electricity Water Use, one value per state/year/scenario
+elec_water_state <- water_df %>%
+  filter(level == 1, target == "Electricity Water Use") %>%
+  group_by(scenario, region, year) %>%
+  summarize(
+    elec_water_km3 = sum(value, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Energy: level 1, source == Electricity, one value per state/year/scenario
+elec_energy_state <- energy_df_L1 %>%
+  filter(level == 1, target == "Electricity") %>%   # <- key change (I'm curious about this vs source = Electricity)
+  group_by(scenario, region, year) %>%
+  summarize(
+    elec_energy_EJ = sum(value, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Combine and calculate intensity (km^3 / EJ); NA where there is no electricity
+elec_water_intensity <- elec_water_state %>%
+  inner_join(elec_energy_state, by = c("scenario", "region", "year")) %>%
+  mutate(
+    water_intensity = if_else(elec_energy_EJ > 0,
+                              elec_water_km3 / elec_energy_EJ,
+                              NA_real_)
+  )
+
+# Change in intensity relative to the baseline year
+baseline_year_wi <- 2020
+
+wi_delta <- elec_water_intensity %>%
+  group_by(scenario, region) %>%
+  mutate(
+    wi_base  = water_intensity[year == baseline_year_wi][1],
+    wi_delta = water_intensity - wi_base
+  ) %>%
+  ungroup()
+
+## Non-zero Delta water intensity (only states that actually change)
+# Find regions that have at least one non-zero delta across scenarios/years
+regions_varying_wi <- wi_delta %>%
+  summarize(
+    any_change = any(!is.na(wi_delta) & wi_delta != 0),
+    .by = region
+  ) %>%
+  filter(any_change) %>%
+  pull(region)
+
+# Filter heatmap data to those regions
+wi_delta_heat_varying <- wi_delta %>%
+  filter(region %in% regions_varying_wi)
+
+# Spread of intensity across scenarios, by state and year
+wi_spread <- elec_water_intensity %>%
+  group_by(region, year) %>%
+  summarize(
+    min_wi   = min(water_intensity, na.rm = TRUE),
+    max_wi   = max(water_intensity, na.rm = TRUE),
+    range_wi = max_wi - min_wi,
+    sd_wi    = sd(water_intensity, na.rm = TRUE),
+    var_wi   = var(water_intensity, na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+# Spread across scenarios AND years, by state
+wi_spread_state <- elec_water_intensity %>%
+  group_by(region) %>%
+  summarize(
+    min_wi   = min(water_intensity, na.rm = TRUE),
+    max_wi   = max(water_intensity, na.rm = TRUE),
+    range_wi = max_wi - min_wi,
+    sd_wi    = sd(water_intensity, na.rm = TRUE),
+    var_wi   = var(water_intensity, na.rm = TRUE),
+    .groups  = "drop"
+  )
 
 # 4.2 Visualize energy-water data ----
 
@@ -1974,6 +2052,209 @@ ggplot() +
   theme(
     legend.position = "right",
     plot.title      = element_text(hjust = 0.5)
+  )
+
+# 4.2.3. Plots for Average Water Intensity of Electricity Generation ----
+
+## Heatmap of water intensity across scenarios and modeled time periods
+ggplot(elec_water_intensity,
+       aes(x = year,
+           y = region,
+           fill = water_intensity)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Water intensity\n(km³/EJ)"
+  ) +
+  labs(
+    title = "Average water intensity of electricity generation\nby state, year, and scenario",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## Heatmap of delta water intensity (relative to baseline year)
+ggplot(wi_delta,
+       aes(x = year,
+           y = region,
+           fill = wi_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#2166ac",  # negative (less water per EJ)
+    mid      = "white",
+    high     = "#b2182b",  # positive (more water per EJ)
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Water intensity\n(km³/EJ) vs ", baseline_year_wi)
+  ) +
+  labs(
+    title = paste("Change in average water intensity of electricity generation\n",
+                  "relative to", baseline_year_wi),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+# Plot: only states with non-zero change in water intensity
+ggplot(wi_delta_heat_varying,
+       aes(x = year,
+           y = region,
+           fill = wi_delta)) +
+  geom_tile(color = "grey80") +
+  facet_wrap(~ scenario) +
+  scale_fill_gradient2(
+    low      = "#2166ac",  # negative (less water per EJ)
+    mid      = "white",
+    high     = "#b2182b",  # positive (more water per EJ)
+    midpoint = 0,
+    na.value = "grey90",
+    name     = paste0("Δ Water intensity\n(km³/EJ) vs ", baseline_year_wi)
+  ) +
+  labs(
+    title = paste(
+      "Change in average water intensity of electricity generation\n",
+      "relative to", baseline_year_wi,
+      "(only states with non-zero change)"
+    ),
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    strip.text  = element_text(size = 9),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+## US state map for a given scenario and year
+scenario_sel_wi <- "rcp45hotter_ssp3"
+year_sel_wi     <- 2020
+
+state_lookup <- data.frame(
+  region     = state.abb,
+  state_name = tolower(state.name),
+  stringsAsFactors = FALSE
+)
+us_map <- map_data("state") %>%
+  rename(state_name = region)
+
+wi_map_df <- elec_water_intensity %>%
+  filter(scenario == scenario_sel_wi, year == year_sel_wi) %>%
+  left_join(state_lookup, by = "region")
+
+map_df_wi <- us_map %>%
+  left_join(wi_map_df, by = "state_name", relationship = "many-to-many")
+
+ggplot(map_df_wi,
+       aes(x = long, y = lat, group = group)) +
+  geom_polygon(aes(fill = water_intensity),
+               color = "white", linewidth = 0.2) +
+  coord_fixed(1.3) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Water intensity\n(km³/EJ)"
+  ) +
+  labs(
+    title = paste("Average water intensity of electricity generation:",
+                  scenario_sel_wi, "–", year_sel_wi),
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    plot.title      = element_text(hjust = 0.5)
+  )
+
+## US state maps for all scenarios at a given year (facet by scenario)
+# Reuse year_sel_wi; ignore scenario_sel_wi here
+wi_map_df_all <- elec_water_intensity %>%
+  filter(year == year_sel_wi) %>%                   # only fix the year
+  left_join(state_lookup, by = "region")
+
+map_df_wi_all <- us_map %>%
+  left_join(wi_map_df_all,
+            by = "state_name",
+            relationship = "many-to-many") %>%
+  filter(!is.na(scenario))  # drop polygons with no data, avoid NA facet
+
+ggplot(map_df_wi_all,
+       aes(x = long, y = lat, group = group)) +
+  geom_polygon(aes(fill = water_intensity),
+               color = "white", linewidth = 0.2) +
+  coord_fixed(1.3) +
+  scale_fill_viridis_c(
+    option   = "C",
+    na.value = "grey90",
+    name     = "Water intensity\n(km³/EJ)"
+  ) +
+  facet_wrap(~ scenario, ncol = 2) +
+  labs(
+    title = paste("Average water intensity of electricity generation by state\n",
+                  "All scenarios – year", year_sel_wi),
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "right",
+    strip.text      = element_text(size = 9),
+    plot.title      = element_text(hjust = 0.5)
+  )
+
+## Variance in water intensity across scenarios and years
+# (a) Scenario spread (SD across scenarios) by state and year
+ggplot(wi_spread,
+       aes(x = year,
+           y = region,
+           fill = sd_wi)) +
+  geom_tile(color = "grey80") +
+  scale_fill_viridis_c(
+    option   = "C",
+    trans    = "sqrt",       # <-- square-root scale OR "log10"
+    na.value = "grey90",
+    name     = "SD across\nscenarios\n(km³/EJ)"
+  ) +
+  labs(
+    title = "Scenario spread in water intensity of electricity generation\nby state and year",
+    x = "Year",
+    y = "State (region)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    plot.title  = element_text(hjust = 0.5)
+  )
+
+# (b) Variance across all scenarios AND years, by state
+ggplot(wi_spread_state,
+       aes(x = reorder(region, var_wi),
+           y = var_wi)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Variance in water intensity of electricity generation\nacross scenarios and years",
+    x = "State (region)",
+    y = "Variance ((km³/EJ)²)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 6),
+    plot.title  = element_text(hjust = 0.5)
   )
 
 # 5. Previous analysis / reference code ---------------------------------------
